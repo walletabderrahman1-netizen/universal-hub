@@ -1,0 +1,286 @@
+--// Universal Rayfield Hub (Mobile + Delta Compatible)
+--// Head Aim Lock + Team Check + Wall Check + Silent Aim + Fixed Fly
+
+-- Load Rayfield
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local RootPart = Character:WaitForChild("HumanoidRootPart")
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    Character = char
+    Humanoid = char:WaitForChild("Humanoid")
+    RootPart = char:WaitForChild("HumanoidRootPart")
+end)
+
+-- Window
+local Window = Rayfield:CreateWindow({
+    Name = "Universal Mobile Hub",
+    LoadingTitle = "Universal Hub",
+    LoadingSubtitle = "Rayfield UI",
+    KeySystem = false
+})
+
+-------------------------------------------------
+-- PLAYER TAB
+-------------------------------------------------
+local PlayerTab = Window:CreateTab("👤 Player", 4483362458)
+
+PlayerTab:CreateSlider({
+    Name = "WalkSpeed",
+    Range = {16, 200},
+    Increment = 1,
+    CurrentValue = 16,
+    Callback = function(v)
+        Humanoid.WalkSpeed = v
+    end
+})
+
+PlayerTab:CreateSlider({
+    Name = "JumpPower",
+    Range = {50, 300},
+    Increment = 5,
+    CurrentValue = 50,
+    Callback = function(v)
+        Humanoid.JumpPower = v
+    end
+})
+
+PlayerTab:CreateToggle({
+    Name = "Infinite Jump",
+    CurrentValue = false,
+    Callback = function(state)
+        _G.InfJump = state
+    end
+})
+
+UIS.JumpRequest:Connect(function()
+    if _G.InfJump then
+        Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end)
+
+-------------------------------------------------
+-- MOVEMENT TAB
+-------------------------------------------------
+local MovementTab = Window:CreateTab("🏃 Movement", 4483362458)
+local FlyConn
+
+MovementTab:CreateToggle({
+    Name = "Fly",
+    CurrentValue = false,
+    Callback = function(enabled)
+        if enabled then
+            local BV = Instance.new("BodyVelocity")
+            BV.MaxForce = Vector3.new(1e5,1e5,1e5)
+            BV.Velocity = Vector3.new(0,0,0)
+            BV.Parent = RootPart
+
+            local BG = Instance.new("BodyGyro")
+            BG.MaxTorque = Vector3.new(1e5,1e5,1e5)
+            BG.CFrame = RootPart.CFrame
+            BG.Parent = RootPart
+
+            FlyConn = RunService.RenderStepped:Connect(function()
+                local move = Humanoid.MoveDirection
+                local yVel = 0
+                if UIS:IsKeyDown(Enum.KeyCode.Space) then
+                    yVel = 50
+                elseif UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+                    yVel = -50
+                end
+                BV.Velocity = (move * 50) + Vector3.new(0, yVel, 0)
+                BG.CFrame = CFrame.new(RootPart.Position, RootPart.Position + Camera.CFrame.LookVector)
+            end)
+        else
+            if FlyConn then FlyConn:Disconnect() end
+            if RootPart:FindFirstChildOfClass("BodyVelocity") then RootPart:FindFirstChildOfClass("BodyVelocity"):Destroy() end
+            if RootPart:FindFirstChildOfClass("BodyGyro") then RootPart:FindFirstChildOfClass("BodyGyro"):Destroy() end
+        end
+    end
+})
+
+MovementTab:CreateButton({
+    Name = "Teleport to Random Player",
+    Callback = function()
+        local players = Players:GetPlayers()
+        local target = players[math.random(1, #players)]
+        if target ~= LocalPlayer and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+            RootPart.CFrame = target.Character.HumanoidRootPart.CFrame * CFrame.new(0,0,3)
+        end
+    end
+})
+
+-------------------------------------------------
+-- VISUAL TAB
+-------------------------------------------------
+local VisualTab = Window:CreateTab("👁 Visuals", 4483362458)
+
+local ESP = false
+local ESPObjects = {}
+
+VisualTab:CreateToggle({
+    Name = "2D Box ESP",
+    CurrentValue = false,
+    Callback = function(state)
+        ESP = state
+        if not state then
+            for _,d in pairs(ESPObjects) do d:Remove() end
+            ESPObjects = {}
+        end
+    end
+})
+
+RunService.RenderStepped:Connect(function()
+    if not ESP then return end
+    for _,p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            if not ESPObjects[p] then
+                local box = Drawing.new("Square")
+                box.Thickness = 2
+                box.Color = Color3.fromRGB(255,0,0)
+                box.Filled = false
+                ESPObjects[p] = box
+            end
+
+            local hrp = p.Character.HumanoidRootPart
+            local pos, onscreen = Camera:WorldToViewportPoint(hrp.Position)
+            local box = ESPObjects[p]
+
+            if onscreen then
+                box.Visible = true
+                box.Size = Vector2.new(50,75)
+                box.Position = Vector2.new(pos.X - 25, pos.Y - 37)
+            else
+                box.Visible = false
+            end
+        end
+    end
+end)
+
+-------------------------------------------------
+-- AIM LOCK TAB
+-------------------------------------------------
+local AimTab = Window:CreateTab("🎯 Aim Lock", 4483362458)
+
+local AimEnabled = false
+local SilentAimEnabled = false
+local AimFOV = 120
+local Smoothness = 0.25
+
+-- Hollow FOV Circle
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Color = Color3.fromRGB(0,255,0)
+FOVCircle.Thickness = 2
+FOVCircle.NumSides = 100
+FOVCircle.Radius = AimFOV
+FOVCircle.Filled = false
+FOVCircle.Visible = false
+
+-- Raycast params for wall check
+local RayParams = RaycastParams.new()
+RayParams.FilterType = Enum.RaycastFilterType.Blacklist
+RayParams.IgnoreWater = true
+
+-- Get closest visible enemy head
+local function GetClosestEnemyHead()
+    local closest, shortestDist = nil, AimFOV
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Team ~= LocalPlayer.Team and plr.Character and plr.Character:FindFirstChild("Head") then
+            local head = plr.Character.Head
+            -- Wall check
+            RayParams.FilterDescendantsInstances = {Character, plr.Character}
+            local rayResult = workspace:Raycast(RootPart.Position, (head.Position - RootPart.Position), RayParams)
+            if not rayResult then -- visible
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)).Magnitude
+                    if dist < shortestDist then
+                        shortestDist = dist
+                        closest = head
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- UI Controls
+AimTab:CreateToggle({
+    Name = "Enable Head Aim Lock",
+    CurrentValue = false,
+    Callback = function(v)
+        AimEnabled = v
+        FOVCircle.Visible = v
+    end
+})
+
+AimTab:CreateToggle({
+    Name = "Silent Aim",
+    CurrentValue = false,
+    Callback = function(v)
+        SilentAimEnabled = v
+    end
+})
+
+AimTab:CreateSlider({
+    Name = "FOV Radius",
+    Range = {50,500},
+    Increment = 10,
+    CurrentValue = AimFOV,
+    Callback = function(v)
+        AimFOV = v
+        FOVCircle.Radius = v
+    end
+})
+
+AimTab:CreateSlider({
+    Name = "Smoothness",
+    Range = {0,1},
+    Increment = 0.05,
+    CurrentValue = Smoothness,
+    Callback = function(v)
+        Smoothness = v
+    end
+})
+
+-- Aim logic
+RunService.RenderStepped:Connect(function()
+    FOVCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    local target = GetClosestEnemyHead()
+    if target then
+        -- Head Aim Lock
+        if AimEnabled then
+            RootPart.CFrame = RootPart.CFrame:Lerp(CFrame.new(RootPart.Position, target.Position), Smoothness)
+        end
+        -- Silent Aim
+        if SilentAimEnabled then
+            if getgenv().Mouse then
+                getgenv().Mouse.Hit = CFrame.new(target.Position)
+            elseif workspace:FindFirstChild(LocalPlayer.Name.."Mouse") then
+                workspace[LocalPlayer.Name.."Mouse"].CFrame = CFrame.new(target.Position)
+            end
+        end
+    end
+end)
+
+-------------------------------------------------
+-- MISC TAB
+-------------------------------------------------
+local MiscTab = Window:CreateTab("⚙ Misc", 4483362458)
+
+MiscTab:CreateButton({
+    Name = "Destroy UI",
+    Callback = function()
+        Rayfield:Destroy()
+    end
+})
